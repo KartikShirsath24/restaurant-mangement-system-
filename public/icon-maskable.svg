@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#331C12" />
+      <stop offset="100%" stop-color="#1E100A" />
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FDE68A" />
+      <stop offset="55%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#C25E0C" />
+    </linearGradient>
+  </defs>
+  <!-- Full-bleed solid background for Android adaptive maskable safe zone -->
+  <rect width="512" height="512" fill="url(#bg)" />
+  <circle cx="256" cy="256" r="172" fill="#D97706" fill-opacity="0.10" stroke="#D97706" stroke-opacity="0.32" stroke-width="5" />
+  <!-- Logo kept well inside central 80% safe zone (15%+ margin on all sides) -->
+  <g transform="translate(116, 114) scale(11.6667)" fill="none" stroke="url(#gold)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 3c2.2 2.4 3.4 4.8 3.4 7.2 0 1.9-1.5 3.4-3.4 3.4s-3.4-1.5-3.4-3.4C8.6 7.8 9.8 5.4 12 3Z" fill="#D97706" fill-opacity="0.22" />
+    <path d="M5 13c2.8-.2 5.3 1.2 7 3.8 1.7-2.6 4.2-4 7-3.8-.5 3.4-3.3 6.2-7 7-3.7-.8-6.5-3.6-7-7Z" fill="#F59E0B" fill-opacity="0.26" />
+  </g>
+</svg>

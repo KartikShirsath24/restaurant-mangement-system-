@@ -1,0 +1,176 @@
+{
+  "entities": {
+    "CafeProfile": {
+      "title": "CafeProfile",
+      "description": "Private cafe or hotel business profile including owner contact and compliance IDs.",
+      "type": "object",
+      "properties": {
+        "cafeName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "tagline": { "type": "string", "maxLength": 120 },
+        "businessType": { "type": "string", "enum": ["Cafe", "Restaurant", "Hotel", "Bakery", "Cloud Kitchen"] },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 20 },
+        "gstin": { "type": "string", "maxLength": 15 },
+        "fssaiId": { "type": "string", "maxLength": 14 },
+        "address": { "type": "string", "maxLength": 180 },
+        "city": { "type": "string", "maxLength": 60 },
+        "state": { "type": "string", "maxLength": 60 },
+        "pincode": { "type": "string", "maxLength": 10 },
+        "upiId": { "type": "string", "maxLength": 80 },
+        "gstRate": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cafeName", "businessType", "ownerName", "email", "phone", "gstRate", "createdAt", "updatedAt"]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Cafe menu item displayed in management catalog and public QR menu.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["Chai & Coffee", "Cold Beverages", "Breakfast & Snacks", "North Indian", "South Indian", "Italian (Pasta & Pizza)", "Chinese & Pan-Asian", "Continental & Burgers", "Mexican & Wraps", "Desserts & Bakery"] },
+        "price": { "type": "number" },
+        "description": { "type": "string", "maxLength": 280 },
+        "imageUrl": { "type": "string", "maxLength": 250000 },
+        "available": { "type": "boolean" },
+        "isVeg": { "type": "boolean" },
+        "prepTimeMins": { "type": "number" },
+        "dietaryNotes": { "type": "string", "maxLength": 80 },
+        "inventoryItemId": { "type": "string", "maxLength": 128 },
+        "inventoryUsagePerOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "price", "description", "available", "prepTimeMins", "createdAt", "updatedAt"]
+    },
+    "CafeTable": {
+      "title": "CafeTable",
+      "description": "Dining table definition used for floor management and QR code generation.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 2, "maxLength": 20, "pattern": "^[A-Z0-9-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "zone": { "type": "string", "enum": ["Main Hall", "AC Dining", "Terrace / Lawn", "Bar Counter", "Family Booth"] },
+        "capacity": { "type": "number" },
+        "status": { "type": "string", "enum": ["available", "occupied", "reserved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "zone", "capacity", "status", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Stocked cafe ingredient, packaging, or retail supply item.",
+      "type": "object",
+      "properties": {
+        "sku": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["Tea & Coffee Beans", "Dairy & Paneer", "Spices & Masala", "Flours & Dry Goods", "Packaging & Cups"] },
+        "currentStock": { "type": "number" },
+        "reorderLevel": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "unitCost": { "type": "number" },
+        "supplier": { "type": "string", "maxLength": 80 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sku", "name", "category", "currentStock", "reorderLevel", "unit", "unitCost", "supplier", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer QR menu order or staff walk-in POS order.",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "tableCode": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "customerName": { "type": "string", "maxLength": 60 },
+        "source": { "type": "string", "enum": ["qr_menu", "pos"] },
+        "status": { "type": "string", "enum": ["pending", "preparing", "ready", "completed", "cancelled"] },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "paid"] },
+        "paymentMethod": { "type": "string", "enum": ["upi", "cash", "card"] },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "tax": { "type": "number" },
+        "total": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 200 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderNumber", "tableCode", "source", "status", "items", "subtotal", "tax", "total", "createdAt", "updatedAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Cafe staff member profile containing PII restricted to admins/managers and owner.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "role": { "type": "string", "enum": ["Owner", "Manager", "Barista", "Chef", "Server", "Cashier"] },
+        "shift": { "type": "string", "enum": ["Morning", "Afternoon", "Evening", "All Day"] },
+        "status": { "type": "string", "enum": ["active", "on_leave", "inactive"] },
+        "hourlyRate": { "type": "number" },
+        "hireDate": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "email", "role", "shift", "status", "hourlyRate", "hireDate", "createdAt", "updatedAt"]
+    },
+    "WaiterCall": {
+      "title": "WaiterCall",
+      "description": "Guest table service alert sent from the QR menu to cafe waiters and staff.",
+      "type": "object",
+      "properties": {
+        "tableCode": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "reason": { "type": "string", "enum": ["Water", "Extra Plates & Napkins", "Help with Order", "Bring Bill", "Clean Table", "Other"] },
+        "note": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "attended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tableCode", "reason", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Trusted admin UID registry used for RBAC checks in rules."
+    },
+    "/cafeProfiles/{ownerId}": {
+      "schema": { "$ref": "#/entities/CafeProfile" },
+      "description": "Private cafe/hotel business & compliance profile restricted to owner/admin."
+    },
+    "/publicBranding/{profileId}": {
+      "schema": { "$ref": "#/entities/CafeProfile" },
+      "description": "Non-PII cafe branding displayed on customer QR menus and receipts."
+    },
+    "/menuItems/{itemId}": {
+      "schema": { "$ref": "#/entities/MenuItem" },
+      "description": "Cafe menu catalog; public read for QR menu, admin write."
+    },
+    "/tables/{tableId}": {
+      "schema": { "$ref": "#/entities/CafeTable" },
+      "description": "Cafe dining tables and QR metadata; public read for QR validation."
+    },
+    "/inventory/{inventoryId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Stock items and par levels; strictly staff/admin access."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer and POS orders; validated public QR creation, staff/admin read/manage."
+    },
+    "/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Staff roster containing PII; restricted to admins and self."
+    },
+    "/waiterCalls/{callId}": {
+      "schema": { "$ref": "#/entities/WaiterCall" },
+      "description": "Guest table call-waiter requests; validated public create, staff/admin read and attend."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "RoastLedger",
+  "description": "Modern cafe and system management platform featuring live QR menu ordering, table QR code generation, inventory tracking, sales analytics dashboard, staff management, and role-based authentication.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

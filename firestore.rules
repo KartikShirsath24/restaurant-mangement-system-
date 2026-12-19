@@ -1,0 +1,262 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'kartikshirsath2812@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isStaff() {
+      return isVerified() && (
+        isAdmin() ||
+        exists(/databases/$(database)/documents/staff/$(request.auth.uid))
+      );
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts == request.time;
+    }
+
+    // Entity validation blueprints
+    function isValidCafeProfile(data) {
+      return data.keys().hasAll(['cafeName', 'businessType', 'ownerName', 'email', 'phone', 'gstRate', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['cafeName', 'tagline', 'businessType', 'ownerName', 'email', 'phone', 'gstin', 'fssaiId', 'address', 'city', 'state', 'pincode', 'upiId', 'gstRate', 'createdAt', 'updatedAt']) &&
+        data.cafeName is string && data.cafeName.size() >= 1 && data.cafeName.size() <= 80 &&
+        (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 120)) &&
+        data.businessType in ['Cafe', 'Restaurant', 'Hotel', 'Bakery', 'Cloud Kitchen'] &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+        data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 20 &&
+        (!('gstin' in data) || (data.gstin is string && data.gstin.size() <= 15)) &&
+        (!('fssaiId' in data) || (data.fssaiId is string && data.fssaiId.size() <= 14)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 180)) &&
+        (!('city' in data) || (data.city is string && data.city.size() <= 60)) &&
+        (!('state' in data) || (data.state is string && data.state.size() <= 60)) &&
+        (!('pincode' in data) || (data.pincode is string && data.pincode.size() <= 10)) &&
+        (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 80)) &&
+        data.gstRate is number && data.gstRate >= 0 && data.gstRate <= 28;
+    }
+
+    function isValidPublicBranding(data) {
+      return data.keys().hasAll(['cafeName', 'businessType', 'gstRate', 'updatedAt']) &&
+        data.keys().hasOnly(['cafeName', 'tagline', 'businessType', 'gstin', 'fssaiId', 'city', 'state', 'upiId', 'gstRate', 'updatedAt']) &&
+        data.cafeName is string && data.cafeName.size() >= 1 && data.cafeName.size() <= 80 &&
+        (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 120)) &&
+        data.businessType in ['Cafe', 'Restaurant', 'Hotel', 'Bakery', 'Cloud Kitchen'] &&
+        (!('gstin' in data) || (data.gstin is string && data.gstin.size() <= 15)) &&
+        (!('fssaiId' in data) || (data.fssaiId is string && data.fssaiId.size() <= 14)) &&
+        (!('city' in data) || (data.city is string && data.city.size() <= 60)) &&
+        (!('state' in data) || (data.state is string && data.state.size() <= 60)) &&
+        (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 80)) &&
+        data.gstRate is number && data.gstRate >= 0 && data.gstRate <= 28;
+    }
+
+    function isValidMenuItem(data) {
+      return data.keys().hasAll(['name', 'category', 'price', 'description', 'available', 'prepTimeMins', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'category', 'price', 'description', 'imageUrl', 'available', 'isVeg', 'prepTimeMins', 'dietaryNotes', 'inventoryItemId', 'inventoryUsagePerOrder', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.category in ['Chai & Coffee', 'Cold Beverages', 'Breakfast & Snacks', 'North Indian', 'South Indian', 'Italian (Pasta & Pizza)', 'Chinese & Pan-Asian', 'Continental & Burgers', 'Mexican & Wraps', 'Desserts & Bakery'] &&
+        data.price is number && data.price >= 0 && data.price <= 50000 &&
+        data.description is string && data.description.size() <= 280 &&
+        data.available is bool &&
+        (!('isVeg' in data) || data.isVeg is bool) &&
+        data.prepTimeMins is number && data.prepTimeMins >= 0 && data.prepTimeMins <= 120 &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 250000)) &&
+        (!('dietaryNotes' in data) || (data.dietaryNotes is string && data.dietaryNotes.size() <= 80)) &&
+        (!('inventoryItemId' in data) || (data.inventoryItemId is string && data.inventoryItemId.size() <= 128)) &&
+        (!('inventoryUsagePerOrder' in data) || (data.inventoryUsagePerOrder is number && data.inventoryUsagePerOrder >= 0 && data.inventoryUsagePerOrder <= 100));
+    }
+
+    function isValidCafeTable(data) {
+      return data.keys().hasAll(['code', 'name', 'zone', 'capacity', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'name', 'zone', 'capacity', 'status', 'createdAt', 'updatedAt']) &&
+        data.code is string && data.code.size() >= 2 && data.code.size() <= 20 && data.code.matches('^[A-Z0-9-]+$') &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.zone in ['Main Hall', 'AC Dining', 'Terrace / Lawn', 'Bar Counter', 'Family Booth'] &&
+        data.capacity is number && data.capacity >= 1 && data.capacity <= 30 &&
+        data.status in ['available', 'occupied', 'reserved'];
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll(['sku', 'name', 'category', 'currentStock', 'reorderLevel', 'unit', 'unitCost', 'supplier', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['sku', 'name', 'category', 'currentStock', 'reorderLevel', 'unit', 'unitCost', 'supplier', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.sku is string && data.sku.size() >= 2 && data.sku.size() <= 32 && data.sku.matches('^[A-Z0-9-]+$') &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.category in ['Tea & Coffee Beans', 'Dairy & Paneer', 'Spices & Masala', 'Flours & Dry Goods', 'Packaging & Cups'] &&
+        data.currentStock is number && data.currentStock >= 0 && data.currentStock <= 100000 &&
+        data.reorderLevel is number && data.reorderLevel >= 0 && data.reorderLevel <= 100000 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 16 &&
+        data.unitCost is number && data.unitCost >= 0 && data.unitCost <= 100000 &&
+        data.supplier is string && data.supplier.size() <= 80 &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128));
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['orderNumber', 'tableCode', 'source', 'status', 'items', 'subtotal', 'tax', 'total', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderNumber', 'tableCode', 'customerName', 'source', 'status', 'paymentStatus', 'paymentMethod', 'items', 'subtotal', 'tax', 'total', 'notes', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.orderNumber is string && data.orderNumber.size() >= 3 && data.orderNumber.size() <= 24 &&
+        data.tableCode is string && data.tableCode.size() >= 2 && data.tableCode.size() <= 20 &&
+        data.source in ['qr_menu', 'pos'] &&
+        data.status in ['pending', 'preparing', 'ready', 'completed', 'cancelled'] &&
+        (!('paymentStatus' in data) || data.paymentStatus in ['unpaid', 'paid']) &&
+        (!('paymentMethod' in data) || data.paymentMethod in ['upi', 'cash', 'card']) &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 25 &&
+        data.items[0] is map &&
+        data.items[0].keys().hasAll(['menuItemId', 'name', 'price', 'quantity']) &&
+        data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 500000 &&
+        data.tax is number && data.tax >= 0 && data.tax <= 150000 &&
+        data.total is number && data.total >= 0 && data.total <= 650000 &&
+        data.total >= data.subtotal &&
+        data.total <= data.subtotal + data.tax + 1 &&
+        data.total >= data.subtotal + data.tax - 1 &&
+        (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 60)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 200)) &&
+        (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128));
+    }
+
+    function isValidStaffMember(data) {
+      return data.keys().hasAll(['name', 'email', 'role', 'shift', 'status', 'hourlyRate', 'hireDate', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'email', 'phone', 'role', 'shift', 'status', 'hourlyRate', 'hireDate', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+        data.role in ['Owner', 'Manager', 'Barista', 'Chef', 'Server', 'Cashier'] &&
+        data.shift in ['Morning', 'Afternoon', 'Evening', 'All Day'] &&
+        data.status in ['active', 'on_leave', 'inactive'] &&
+        data.hourlyRate is number && data.hourlyRate >= 0 && data.hourlyRate <= 5000 &&
+        data.hireDate is string && data.hireDate.size() >= 4 && data.hireDate.size() <= 20;
+    }
+
+    function isValidWaiterCall(data) {
+      return data.keys().hasAll(['tableCode', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['tableCode', 'reason', 'note', 'status', 'createdAt', 'updatedAt']) &&
+        data.tableCode is string && data.tableCode.size() >= 2 && data.tableCode.size() <= 20 &&
+        data.reason in ['Water', 'Extra Plates & Napkins', 'Help with Order', 'Bring Bill', 'Clean Table', 'Other'] &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 120)) &&
+        data.status in ['pending', 'attended'];
+    }
+
+    // Trusted admin registry
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Private Cafe / Hotel Owner Profile (contains PII & compliance IDs)
+    match /cafeProfiles/{ownerId} {
+      allow get: if isValidId(ownerId) && isVerified() && (request.auth.uid == ownerId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(ownerId) && isValidCafeProfile(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && isVerified() && (request.auth.uid == ownerId || isAdmin());
+      allow update: if isValidCafeProfile(incoming()) && isValidId(ownerId) && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt) && isVerified() && (request.auth.uid == ownerId || isAdmin()) && incoming().diff(existing()).affectedKeys().hasOnly(['cafeName', 'tagline', 'businessType', 'ownerName', 'email', 'phone', 'gstin', 'fssaiId', 'address', 'city', 'state', 'pincode', 'upiId', 'gstRate', 'updatedAt']);
+      allow delete: if isValidId(ownerId) && isAdmin();
+    }
+
+    // Non-PII public branding shown on customer QR menu and tax bill preview
+    match /publicBranding/{profileId} {
+      allow get: if isValidId(profileId);
+      allow list: if false;
+      allow create: if isValidId(profileId) && isValidPublicBranding(incoming()) && isValidTimestamp(incoming().updatedAt) && isAdmin();
+      allow update: if isValidPublicBranding(incoming()) && isValidId(profileId) && isValidTimestamp(incoming().updatedAt) && isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['cafeName', 'tagline', 'businessType', 'gstin', 'fssaiId', 'city', 'state', 'upiId', 'gstRate', 'updatedAt']);
+      allow delete: if isValidId(profileId) && isAdmin();
+    }
+
+    // Menu items: public read for QR menu, admin write
+    match /menuItems/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if true;
+      allow create: if isValidId(itemId) && isValidMenuItem(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && isAdmin();
+      allow update: if isValidMenuItem(incoming()) && isValidId(itemId) && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt) && isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'price', 'description', 'imageUrl', 'available', 'isVeg', 'prepTimeMins', 'dietaryNotes', 'inventoryItemId', 'inventoryUsagePerOrder', 'updatedAt']);
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    // Dining tables: public read for QR validation, admin structural write, staff status update
+    match /tables/{tableId} {
+      allow get: if isValidId(tableId);
+      allow list: if true;
+      allow create: if isValidId(tableId) && isValidCafeTable(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && isAdmin();
+      allow update: if isValidCafeTable(incoming()) && isValidId(tableId) && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt) && (
+        (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'zone', 'capacity', 'status', 'updatedAt'])) ||
+        (isStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+      );
+      allow delete: if isValidId(tableId) && isAdmin();
+    }
+
+    // Inventory tracking: restricted to staff/admin
+    match /inventory/{inventoryId} {
+      allow get: if isValidId(inventoryId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(inventoryId) && isValidInventoryItem(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && isAdmin();
+      allow update: if isValidInventoryItem(incoming()) && isValidId(inventoryId) && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt) && (
+        (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'name', 'category', 'currentStock', 'reorderLevel', 'unit', 'unitCost', 'supplier', 'updatedBy', 'updatedAt'])) ||
+        (isStaff() && incoming().updatedBy == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'updatedBy', 'updatedAt']))
+      );
+      allow delete: if isValidId(inventoryId) && isAdmin();
+    }
+
+    // Orders: validated public QR creation, staff/admin read/manage
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(orderId) && isValidOrder(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && incoming().status == 'pending' && (
+        (incoming().source == 'qr_menu' && !('createdBy' in incoming())) ||
+        (incoming().source == 'pos' && isStaff() && incoming().createdBy == request.auth.uid)
+      );
+      allow update: if isValidOrder(incoming()) && isValidId(orderId) && incoming().createdAt == existing().createdAt && incoming().orderNumber == existing().orderNumber && incoming().tableCode == existing().tableCode && incoming().source == existing().source && isValidTimestamp(incoming().updatedAt) && (
+        (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'paymentMethod', 'notes', 'customerName', 'updatedAt'])) ||
+        (isStaff() && !(existing().status in ['completed', 'cancelled']) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'paymentMethod', 'updatedAt']))
+      );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Staff directory (contains PII): restricted to admins or matching verified owner
+    match /staff/{staffId} {
+      allow get: if isValidId(staffId) && isVerified() && (
+        isAdmin() ||
+        existing().email == request.auth.token.email
+      );
+      allow list: if isAdmin();
+      allow create: if isValidId(staffId) && isValidStaffMember(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && isAdmin();
+      allow update: if isValidStaffMember(incoming()) && isValidId(staffId) && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt) && isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'role', 'shift', 'status', 'hourlyRate', 'hireDate', 'updatedAt']);
+      allow delete: if isValidId(staffId) && isAdmin();
+    }
+
+    // Guest Call Waiter alerts: validated public create, staff/admin read & attend
+    match /waiterCalls/{callId} {
+      allow get: if isValidId(callId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(callId) && isValidWaiterCall(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && incoming().status == 'pending';
+      allow update: if isValidWaiterCall(incoming()) && isValidId(callId) && incoming().createdAt == existing().createdAt && incoming().tableCode == existing().tableCode && incoming().reason == existing().reason && isValidTimestamp(incoming().updatedAt) && isStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(callId) && isAdmin();
+    }
+  }
+}
