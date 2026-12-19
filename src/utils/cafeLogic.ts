@@ -346,10 +346,18 @@ export function getNextOrderStatus(status: OrderStatus): OrderStatus | null {
   return null;
 }
 
-export function buildTableQrUrl(origin: string, tableCode: string): string {
+export function buildTableQrUrl(
+  origin: string,
+  tableCode: string,
+  cafeId?: string
+): string {
   const cleanOrigin = origin.replace(/\/+$/, '');
   const cleanCode = tableCode.trim().toUpperCase();
-  return `${cleanOrigin}/?view=menu&table=${encodeURIComponent(cleanCode)}`;
+  const base = `${cleanOrigin}/?view=menu&table=${encodeURIComponent(cleanCode)}`;
+  if (cafeId && cafeId.trim()) {
+    return `${base}&cafe=${encodeURIComponent(cafeId.trim())}`;
+  }
+  return base;
 }
 
 export function validateCafeProfileInput(

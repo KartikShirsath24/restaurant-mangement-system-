@@ -203,6 +203,11 @@ export function LoginView({
               </div>
             ) : (
               <form onSubmit={(e) => void handleBusinessSubmit(e)} className="mt-5 space-y-4">
+                {!requireProfileOnly && (
+                  <p className="text-[11px] leading-relaxed text-[#7C4A1D] bg-[#FFF8EB] border border-[#E8D5B5] rounded-lg px-3 py-2">
+                    Saved on this device only (isolated per email). To receive live QR orders from customers&apos; phones, use <span className="font-semibold">Google Account Sign In</span>.
+                  </p>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-2">
                     <label htmlFor="reg-cafe-name" className="block text-xs font-medium text-[#1F1916] mb-1">

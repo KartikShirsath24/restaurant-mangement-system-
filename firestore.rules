@@ -35,11 +35,9 @@ service cloud.firestore {
       );
     }
 
-    function isStaff() {
-      return isVerified() && (
-        isAdmin() ||
-        exists(/databases/$(database)/documents/staff/$(request.auth.uid))
-      );
+    // Strict per-owner isolation: each cafe owner can access only their own workspace
+    function isCafeOwner(ownerId) {
+      return isVerified() && request.auth.uid == ownerId;
     }
 
     function isValidTimestamp(ts) {
@@ -122,13 +120,14 @@ service cloud.firestore {
 
     function isValidOrder(data) {
       return data.keys().hasAll(['orderNumber', 'tableCode', 'source', 'status', 'items', 'subtotal', 'tax', 'total', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orderNumber', 'tableCode', 'customerName', 'source', 'status', 'paymentStatus', 'paymentMethod', 'items', 'subtotal', 'tax', 'total', 'notes', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderNumber', 'tableCode', 'customerName', 'source', 'status', 'paymentStatus', 'paymentMethod', 'items', 'subtotal', 'tax', 'total', 'notes', 'createdBy', 'inventoryDeducted', 'createdAt', 'updatedAt']) &&
         data.orderNumber is string && data.orderNumber.size() >= 3 && data.orderNumber.size() <= 24 &&
         data.tableCode is string && data.tableCode.size() >= 2 && data.tableCode.size() <= 20 &&
         data.source in ['qr_menu', 'pos'] &&
         data.status in ['pending', 'preparing', 'ready', 'completed', 'cancelled'] &&
         (!('paymentStatus' in data) || data.paymentStatus in ['unpaid', 'paid']) &&
         (!('paymentMethod' in data) || data.paymentMethod in ['upi', 'cash', 'card']) &&
+        (!('inventoryDeducted' in data) || data.inventoryDeducted is bool) &&
         data.items is list && data.items.size() >= 1 && data.items.size() <= 25 &&
         data.items[0] is map &&
         data.items[0].keys().hasAll(['menuItemId', 'name', 'price', 'quantity']) &&
@@ -172,91 +171,123 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // Private Cafe / Hotel Owner Profile (contains PII & compliance IDs)
+    // Private Cafe / Hotel Owner Profile (strictly private per owner UID)
     match /cafeProfiles/{ownerId} {
-      allow get: if isValidId(ownerId) && isVerified() && (request.auth.uid == ownerId || isAdmin());
-      allow list: if isAdmin();
-      allow create: if isValidId(ownerId) && isValidCafeProfile(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && isVerified() && (request.auth.uid == ownerId || isAdmin());
-      allow update: if isValidCafeProfile(incoming()) && isValidId(ownerId) && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt) && isVerified() && (request.auth.uid == ownerId || isAdmin()) && incoming().diff(existing()).affectedKeys().hasOnly(['cafeName', 'tagline', 'businessType', 'ownerName', 'email', 'phone', 'gstin', 'fssaiId', 'address', 'city', 'state', 'pincode', 'upiId', 'gstRate', 'updatedAt']);
-      allow delete: if isValidId(ownerId) && isAdmin();
-    }
-
-    // Non-PII public branding shown on customer QR menu and tax bill preview
-    match /publicBranding/{profileId} {
-      allow get: if isValidId(profileId);
+      allow get: if isValidId(ownerId) && isCafeOwner(ownerId);
       allow list: if false;
-      allow create: if isValidId(profileId) && isValidPublicBranding(incoming()) && isValidTimestamp(incoming().updatedAt) && isAdmin();
-      allow update: if isValidPublicBranding(incoming()) && isValidId(profileId) && isValidTimestamp(incoming().updatedAt) && isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['cafeName', 'tagline', 'businessType', 'gstin', 'fssaiId', 'city', 'state', 'upiId', 'gstRate', 'updatedAt']);
-      allow delete: if isValidId(profileId) && isAdmin();
+      allow create: if isValidId(ownerId) && isValidCafeProfile(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && isCafeOwner(ownerId);
+      allow update: if isValidCafeProfile(incoming()) && isValidId(ownerId) && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt) && isCafeOwner(ownerId) && incoming().diff(existing()).affectedKeys().hasOnly(['cafeName', 'tagline', 'businessType', 'ownerName', 'email', 'phone', 'gstin', 'fssaiId', 'address', 'city', 'state', 'pincode', 'upiId', 'gstRate', 'updatedAt']);
+      allow delete: if isValidId(ownerId) && isCafeOwner(ownerId);
     }
 
-    // Menu items: public read for QR menu, admin write
+    // =====================================================================
+    // MULTI-TENANT CAFE WORKSPACES (/cafes/{ownerId}/...)
+    // Every Google owner gets a completely isolated cafe workspace.
+    // Customers scanning that cafe's QR URL (?view=menu&cafe={ownerId}&table=...)
+    // read ONLY that cafe's public branding/menu/tables and send orders &
+    // waiter requests straight into that cafe's private queue.
+    // =====================================================================
+    match /cafes/{ownerId} {
+      allow get: if isValidId(ownerId);
+      allow list: if false;
+      allow create: if isValidId(ownerId) && isValidPublicBranding(incoming()) && isValidTimestamp(incoming().updatedAt) && isCafeOwner(ownerId);
+      allow update: if isValidPublicBranding(incoming()) && isValidId(ownerId) && isValidTimestamp(incoming().updatedAt) && isCafeOwner(ownerId) && incoming().diff(existing()).affectedKeys().hasOnly(['cafeName', 'tagline', 'businessType', 'gstin', 'fssaiId', 'city', 'state', 'upiId', 'gstRate', 'updatedAt']);
+      allow delete: if isValidId(ownerId) && isCafeOwner(ownerId);
+
+      // Menu items: public read for that cafe's QR menu, owner-only write
+      match /menuItems/{itemId} {
+        allow get: if isValidId(ownerId) && isValidId(itemId);
+        allow list: if isValidId(ownerId);
+        allow create: if isValidId(ownerId) && isValidId(itemId) && isValidMenuItem(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && isCafeOwner(ownerId);
+        allow update: if isValidMenuItem(incoming()) && isValidId(ownerId) && isValidId(itemId) && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt) && isCafeOwner(ownerId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'price', 'description', 'imageUrl', 'available', 'isVeg', 'prepTimeMins', 'dietaryNotes', 'inventoryItemId', 'inventoryUsagePerOrder', 'updatedAt']);
+        allow delete: if isValidId(ownerId) && isValidId(itemId) && isCafeOwner(ownerId);
+      }
+
+      // Dining tables: public read for that cafe's QR menu, owner-only write
+      match /tables/{tableId} {
+        allow get: if isValidId(ownerId) && isValidId(tableId);
+        allow list: if isValidId(ownerId);
+        allow create: if isValidId(ownerId) && isValidId(tableId) && isValidCafeTable(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && isCafeOwner(ownerId);
+        allow update: if isValidCafeTable(incoming()) && isValidId(ownerId) && isValidId(tableId) && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt) && isCafeOwner(ownerId) && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'zone', 'capacity', 'status', 'updatedAt']);
+        allow delete: if isValidId(ownerId) && isValidId(tableId) && isCafeOwner(ownerId);
+      }
+
+      // Inventory: strictly owner-only
+      match /inventory/{inventoryId} {
+        allow get: if isValidId(ownerId) && isValidId(inventoryId) && isCafeOwner(ownerId);
+        allow list: if isValidId(ownerId) && isCafeOwner(ownerId);
+        allow create: if isValidId(ownerId) && isValidId(inventoryId) && isValidInventoryItem(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && isCafeOwner(ownerId);
+        allow update: if isValidInventoryItem(incoming()) && isValidId(ownerId) && isValidId(inventoryId) && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt) && isCafeOwner(ownerId) && incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'name', 'category', 'currentStock', 'reorderLevel', 'unit', 'unitCost', 'supplier', 'updatedBy', 'updatedAt']);
+        allow delete: if isValidId(ownerId) && isValidId(inventoryId) && isCafeOwner(ownerId);
+      }
+
+      // Orders: validated public QR create (reaches this owner immediately), owner-only read/manage
+      match /orders/{orderId} {
+        allow get: if isValidId(ownerId) && isValidId(orderId) && isCafeOwner(ownerId);
+        allow list: if isValidId(ownerId) && isCafeOwner(ownerId);
+        allow create: if isValidId(ownerId) && isValidId(orderId) && isValidOrder(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && incoming().status == 'pending' && (
+          (incoming().source == 'qr_menu' && !('createdBy' in incoming())) ||
+          (incoming().source == 'pos' && isCafeOwner(ownerId) && incoming().createdBy == request.auth.uid)
+        );
+        allow update: if isValidOrder(incoming()) && isValidId(ownerId) && isValidId(orderId) && incoming().createdAt == existing().createdAt && incoming().orderNumber == existing().orderNumber && incoming().tableCode == existing().tableCode && incoming().source == existing().source && isValidTimestamp(incoming().updatedAt) && isCafeOwner(ownerId) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'paymentMethod', 'notes', 'customerName', 'inventoryDeducted', 'updatedAt']);
+        allow delete: if isValidId(ownerId) && isValidId(orderId) && isCafeOwner(ownerId);
+      }
+
+      // Staff directory: strictly owner-only
+      match /staff/{staffId} {
+        allow get: if isValidId(ownerId) && isValidId(staffId) && isCafeOwner(ownerId);
+        allow list: if isValidId(ownerId) && isCafeOwner(ownerId);
+        allow create: if isValidId(ownerId) && isValidId(staffId) && isValidStaffMember(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && isCafeOwner(ownerId);
+        allow update: if isValidStaffMember(incoming()) && isValidId(ownerId) && isValidId(staffId) && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt) && isCafeOwner(ownerId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'role', 'shift', 'status', 'hourlyRate', 'hireDate', 'updatedAt']);
+        allow delete: if isValidId(ownerId) && isValidId(staffId) && isCafeOwner(ownerId);
+      }
+
+      // Call Waiter alerts: validated public create (reaches this owner immediately), owner-only read/attend
+      match /waiterCalls/{callId} {
+        allow get: if isValidId(ownerId) && isValidId(callId) && isCafeOwner(ownerId);
+        allow list: if isValidId(ownerId) && isCafeOwner(ownerId);
+        allow create: if isValidId(ownerId) && isValidId(callId) && isValidWaiterCall(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && incoming().status == 'pending';
+        allow update: if isValidWaiterCall(incoming()) && isValidId(ownerId) && isValidId(callId) && incoming().createdAt == existing().createdAt && incoming().tableCode == existing().tableCode && incoming().reason == existing().reason && isValidTimestamp(incoming().updatedAt) && isCafeOwner(ownerId) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        allow delete: if isValidId(ownerId) && isValidId(callId) && isCafeOwner(ownerId);
+      }
+    }
+
+    // Legacy root collections: locked to admin-only for safe one-time migration;
+    // other signed-in accounts can NEVER see admin's root records.
+    match /publicBranding/{profileId} {
+      allow get: if isValidId(profileId) && isAdmin();
+      allow list: if false;
+      allow write: if false;
+    }
+
     match /menuItems/{itemId} {
-      allow get: if isValidId(itemId);
-      allow list: if true;
-      allow create: if isValidId(itemId) && isValidMenuItem(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && isAdmin();
-      allow update: if isValidMenuItem(incoming()) && isValidId(itemId) && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt) && isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'price', 'description', 'imageUrl', 'available', 'isVeg', 'prepTimeMins', 'dietaryNotes', 'inventoryItemId', 'inventoryUsagePerOrder', 'updatedAt']);
-      allow delete: if isValidId(itemId) && isAdmin();
+      allow get, list: if isAdmin();
+      allow write: if false;
     }
 
-    // Dining tables: public read for QR validation, admin structural write, staff status update
     match /tables/{tableId} {
-      allow get: if isValidId(tableId);
-      allow list: if true;
-      allow create: if isValidId(tableId) && isValidCafeTable(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && isAdmin();
-      allow update: if isValidCafeTable(incoming()) && isValidId(tableId) && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt) && (
-        (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'zone', 'capacity', 'status', 'updatedAt'])) ||
-        (isStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
-      );
-      allow delete: if isValidId(tableId) && isAdmin();
+      allow get, list: if isAdmin();
+      allow write: if false;
     }
 
-    // Inventory tracking: restricted to staff/admin
     match /inventory/{inventoryId} {
-      allow get: if isValidId(inventoryId) && isStaff();
-      allow list: if isStaff();
-      allow create: if isValidId(inventoryId) && isValidInventoryItem(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && isAdmin();
-      allow update: if isValidInventoryItem(incoming()) && isValidId(inventoryId) && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt) && (
-        (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'name', 'category', 'currentStock', 'reorderLevel', 'unit', 'unitCost', 'supplier', 'updatedBy', 'updatedAt'])) ||
-        (isStaff() && incoming().updatedBy == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'updatedBy', 'updatedAt']))
-      );
-      allow delete: if isValidId(inventoryId) && isAdmin();
+      allow get, list: if isAdmin();
+      allow write: if false;
     }
 
-    // Orders: validated public QR creation, staff/admin read/manage
     match /orders/{orderId} {
-      allow get: if isValidId(orderId) && isStaff();
-      allow list: if isStaff();
-      allow create: if isValidId(orderId) && isValidOrder(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && incoming().status == 'pending' && (
-        (incoming().source == 'qr_menu' && !('createdBy' in incoming())) ||
-        (incoming().source == 'pos' && isStaff() && incoming().createdBy == request.auth.uid)
-      );
-      allow update: if isValidOrder(incoming()) && isValidId(orderId) && incoming().createdAt == existing().createdAt && incoming().orderNumber == existing().orderNumber && incoming().tableCode == existing().tableCode && incoming().source == existing().source && isValidTimestamp(incoming().updatedAt) && (
-        (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'paymentMethod', 'notes', 'customerName', 'updatedAt'])) ||
-        (isStaff() && !(existing().status in ['completed', 'cancelled']) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'paymentMethod', 'updatedAt']))
-      );
-      allow delete: if isValidId(orderId) && isAdmin();
+      allow get, list: if isAdmin();
+      allow write: if false;
     }
 
-    // Staff directory (contains PII): restricted to admins or matching verified owner
     match /staff/{staffId} {
-      allow get: if isValidId(staffId) && isVerified() && (
-        isAdmin() ||
-        existing().email == request.auth.token.email
-      );
-      allow list: if isAdmin();
-      allow create: if isValidId(staffId) && isValidStaffMember(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && isAdmin();
-      allow update: if isValidStaffMember(incoming()) && isValidId(staffId) && incoming().createdAt == existing().createdAt && isValidTimestamp(incoming().updatedAt) && isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'role', 'shift', 'status', 'hourlyRate', 'hireDate', 'updatedAt']);
-      allow delete: if isValidId(staffId) && isAdmin();
+      allow get, list: if isAdmin();
+      allow write: if false;
     }
 
-    // Guest Call Waiter alerts: validated public create, staff/admin read & attend
     match /waiterCalls/{callId} {
-      allow get: if isValidId(callId) && isStaff();
-      allow list: if isStaff();
-      allow create: if isValidId(callId) && isValidWaiterCall(incoming()) && isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) && incoming().status == 'pending';
-      allow update: if isValidWaiterCall(incoming()) && isValidId(callId) && incoming().createdAt == existing().createdAt && incoming().tableCode == existing().tableCode && incoming().reason == existing().reason && isValidTimestamp(incoming().updatedAt) && isStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
-      allow delete: if isValidId(callId) && isAdmin();
+      allow get, list: if isAdmin();
+      allow write: if false;
     }
   }
 }

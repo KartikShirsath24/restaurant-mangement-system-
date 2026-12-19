@@ -96,6 +96,7 @@
         "tax": { "type": "number" },
         "total": { "type": "number" },
         "notes": { "type": "string", "maxLength": 200 },
+        "inventoryDeducted": { "type": "boolean" },
         "createdBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -142,35 +143,35 @@
     },
     "/cafeProfiles/{ownerId}": {
       "schema": { "$ref": "#/entities/CafeProfile" },
-      "description": "Private cafe/hotel business & compliance profile restricted to owner/admin."
+      "description": "Private cafe/hotel business & compliance profile strictly restricted to owner."
     },
-    "/publicBranding/{profileId}": {
+    "/cafes/{ownerId}": {
       "schema": { "$ref": "#/entities/CafeProfile" },
-      "description": "Non-PII cafe branding displayed on customer QR menus and receipts."
+      "description": "Per-owner public non-PII cafe branding displayed on that cafe's QR menu."
     },
-    "/menuItems/{itemId}": {
+    "/cafes/{ownerId}/menuItems/{itemId}": {
       "schema": { "$ref": "#/entities/MenuItem" },
-      "description": "Cafe menu catalog; public read for QR menu, admin write."
+      "description": "Owner-scoped cafe menu catalog; public read for that cafe's QR menu, owner write."
     },
-    "/tables/{tableId}": {
+    "/cafes/{ownerId}/tables/{tableId}": {
       "schema": { "$ref": "#/entities/CafeTable" },
-      "description": "Cafe dining tables and QR metadata; public read for QR validation."
+      "description": "Owner-scoped dining tables and QR metadata; public read for QR validation, owner write."
     },
-    "/inventory/{inventoryId}": {
+    "/cafes/{ownerId}/inventory/{inventoryId}": {
       "schema": { "$ref": "#/entities/InventoryItem" },
-      "description": "Stock items and par levels; strictly staff/admin access."
+      "description": "Owner-scoped stock items and par levels; strictly owner-only."
     },
-    "/orders/{orderId}": {
+    "/cafes/{ownerId}/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
-      "description": "Customer and POS orders; validated public QR creation, staff/admin read/manage."
+      "description": "Owner-scoped customer and POS orders; validated public QR creation, owner read/manage."
     },
-    "/staff/{staffId}": {
+    "/cafes/{ownerId}/staff/{staffId}": {
       "schema": { "$ref": "#/entities/StaffMember" },
-      "description": "Staff roster containing PII; restricted to admins and self."
+      "description": "Owner-scoped staff roster containing PII; strictly owner-only."
     },
-    "/waiterCalls/{callId}": {
+    "/cafes/{ownerId}/waiterCalls/{callId}": {
       "schema": { "$ref": "#/entities/WaiterCall" },
-      "description": "Guest table call-waiter requests; validated public create, staff/admin read and attend."
+      "description": "Owner-scoped guest table call-waiter requests; validated public create, owner read and attend."
     }
   }
 }

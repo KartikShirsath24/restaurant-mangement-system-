@@ -58,16 +58,43 @@ import { SidebarLayout } from './components/SidebarLayout';
 import { StaffView } from './components/StaffView';
 import { TablesQrView } from './components/TablesQrView';
 
-const STORAGE_KEYS = {
-  session: 'roastledger_local_session',
-  profile: 'roastledger_local_profile',
-  menu: 'roastledger_local_menu',
-  tables: 'roastledger_local_tables',
-  inventory: 'roastledger_local_inventory',
-  orders: 'roastledger_local_orders',
-  staff: 'roastledger_local_staff',
-  waiterCalls: 'roastledger_local_waiter_calls',
-};
+const LEGACY_SESSION_KEY = 'roastledger_local_session';
+const LEGACY_GLOBAL_KEYS = [
+  'roastledger_local_profile',
+  'roastledger_local_menu',
+  'roastledger_local_tables',
+  'roastledger_local_inventory',
+  'roastledger_local_orders',
+  'roastledger_local_staff',
+  'roastledger_local_waiter_calls',
+];
+const ORIGINAL_ADMIN_EMAIL = 'kartikshirsath2812@gmail.com';
+
+type LocalBucket = 'profile' | 'menu' | 'tables' | 'inventory' | 'orders' | 'staff' | 'waiterCalls';
+
+function makeLocalOwnerId(email: string): string {
+  const clean = email
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return `local-${clean || 'workspace'}`;
+}
+
+function getScopedStorageKey(ownerId: string, bucket: LocalBucket): string {
+  return `roastledger_ws_${ownerId}_${bucket}`;
+}
+
+function clearLegacyGlobalStorage(): void {
+  for (const key of LEGACY_GLOBAL_KEYS) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+}
 
 function readStorage<T>(key: string, fallback: T): T {
   try {
@@ -184,50 +211,83 @@ function CafeAppContent() {
     return {
       viewParam: params.get('view'),
       tableParam: (params.get('table') || 'T-01').toUpperCase(),
+      cafeParam: (params.get('cafe') || '').trim(),
     };
   }, []);
 
   const isStandaloneQr = initialParams.viewParam === 'menu';
+  const isCloudQr =
+    isStandaloneQr &&
+    Boolean(initialParams.cafeParam) &&
+    !initialParams.cafeParam.startsWith('local-');
+
+  const initialLocalSession = useMemo(() => {
+    const saved = readStorage<ActiveSession | null>(LEGACY_SESSION_KEY, null);
+    return saved?.mode === 'local' && saved.uid ? saved : null;
+  }, []);
+
+  const localQrOwnerId =
+    isStandaloneQr && initialParams.cafeParam.startsWith('local-')
+      ? initialParams.cafeParam
+      : initialLocalSession?.uid || null;
 
   const [authReady, setAuthReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
 
-  const [session, setSession] = useState<ActiveSession | null>(() => {
-    const saved = readStorage<ActiveSession | null>(STORAGE_KEYS.session, null);
-    return saved?.mode === 'local' ? saved : null;
-  });
+  const [session, setSession] = useState<ActiveSession | null>(() =>
+    isStandaloneQr ? null : initialLocalSession
+  );
 
-  const [cafeProfile, setCafeProfile] = useState<CafeProfile | null>(() =>
-    readStorage<CafeProfile | null>(STORAGE_KEYS.profile, null)
-  );
-  const [publicBranding, setPublicBranding] = useState<PublicBranding>(() =>
-    toPublicBranding(readStorage<CafeProfile | null>(STORAGE_KEYS.profile, null))
-  );
+  const [cafeProfile, setCafeProfile] = useState<CafeProfile | null>(() => {
+    if (isCloudQr) return null;
+    const ownerId = isStandaloneQr ? localQrOwnerId : initialLocalSession?.uid;
+    return ownerId ? readStorage<CafeProfile | null>(getScopedStorageKey(ownerId, 'profile'), null) : null;
+  });
+  const [publicBranding, setPublicBranding] = useState<PublicBranding>(() => {
+    if (isCloudQr) return DEFAULT_BRANDING;
+    const ownerId = isStandaloneQr ? localQrOwnerId : initialLocalSession?.uid;
+    const prof = ownerId
+      ? readStorage<CafeProfile | null>(getScopedStorageKey(ownerId, 'profile'), null)
+      : null;
+    return toPublicBranding(prof);
+  });
 
   const [previewTableCode, setPreviewTableCode] = useState(initialParams.tableParam);
   const [activeView, setActiveView] = useState<AppView>('dashboard');
 
-  // Datasets start completely empty — zero seed/mock data
-  const [menuItems, setMenuItems] = useState<MenuItem[]>(() =>
-    readStorage<MenuItem[]>(STORAGE_KEYS.menu, [])
-  );
-  const [tables, setTables] = useState<CafeTable[]>(() =>
-    readStorage<CafeTable[]>(STORAGE_KEYS.tables, [])
-  );
-  const [inventory, setInventory] = useState<InventoryItem[]>(() =>
-    readStorage<InventoryItem[]>(STORAGE_KEYS.inventory, [])
-  );
-  const [orders, setOrders] = useState<Order[]>(() =>
-    readStorage<Order[]>(STORAGE_KEYS.orders, [])
-  );
-  const [staff, setStaff] = useState<StaffMember[]>(() =>
-    readStorage<StaffMember[]>(STORAGE_KEYS.staff, [])
-  );
-  const [waiterCalls, setWaiterCalls] = useState<WaiterCall[]>(() =>
-    readStorage<WaiterCall[]>(STORAGE_KEYS.waiterCalls, [])
-  );
+  // Datasets are strictly scoped per owner — never leak across accounts
+  const [menuItems, setMenuItems] = useState<MenuItem[]>(() => {
+    if (isCloudQr) return [];
+    const ownerId = isStandaloneQr ? localQrOwnerId : initialLocalSession?.uid;
+    return ownerId ? readStorage<MenuItem[]>(getScopedStorageKey(ownerId, 'menu'), []) : [];
+  });
+  const [tables, setTables] = useState<CafeTable[]>(() => {
+    if (isCloudQr) return [];
+    const ownerId = isStandaloneQr ? localQrOwnerId : initialLocalSession?.uid;
+    return ownerId ? readStorage<CafeTable[]>(getScopedStorageKey(ownerId, 'tables'), []) : [];
+  });
+  const [inventory, setInventory] = useState<InventoryItem[]>(() => {
+    if (isCloudQr) return [];
+    const ownerId = isStandaloneQr ? localQrOwnerId : initialLocalSession?.uid;
+    return ownerId ? readStorage<InventoryItem[]>(getScopedStorageKey(ownerId, 'inventory'), []) : [];
+  });
+  const [orders, setOrders] = useState<Order[]>(() => {
+    if (isCloudQr) return [];
+    const ownerId = isStandaloneQr ? localQrOwnerId : initialLocalSession?.uid;
+    return ownerId ? readStorage<Order[]>(getScopedStorageKey(ownerId, 'orders'), []) : [];
+  });
+  const [staff, setStaff] = useState<StaffMember[]>(() => {
+    if (isCloudQr) return [];
+    const ownerId = isStandaloneQr ? localQrOwnerId : initialLocalSession?.uid;
+    return ownerId ? readStorage<StaffMember[]>(getScopedStorageKey(ownerId, 'staff'), []) : [];
+  });
+  const [waiterCalls, setWaiterCalls] = useState<WaiterCall[]>(() => {
+    if (isCloudQr) return [];
+    const ownerId = isStandaloneQr ? localQrOwnerId : initialLocalSession?.uid;
+    return ownerId ? readStorage<WaiterCall[]>(getScopedStorageKey(ownerId, 'waiterCalls'), []) : [];
+  });
 
   // Modal controls triggered by top bar primary CTA
   const [posModalOpen, setPosModalOpen] = useState(false);
@@ -252,10 +312,26 @@ function CafeAppContent() {
     [cafeProfile, publicBranding]
   );
 
-  // Listen to Firebase auth state
+  // Listen to Firebase auth state (clear any stale local data immediately on sign-in)
   useEffect(() => {
+    if (isStandaloneQr) {
+      setAuthReady(true);
+      return;
+    }
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (user) {
+        clearLegacyGlobalStorage();
+        localStorage.removeItem(LEGACY_SESSION_KEY);
+        // Reset in-memory state immediately so previous user data can never flash
+        setCafeProfile(null);
+        setPublicBranding(DEFAULT_BRANDING);
+        setMenuItems([]);
+        setTables([]);
+        setInventory([]);
+        setOrders([]);
+        setStaff([]);
+        setWaiterCalls([]);
+        deductedOrderIdsRef.current.clear();
         setSession({
           mode: 'firebase',
           uid: user.uid,
@@ -264,16 +340,15 @@ function CafeAppContent() {
           role: 'Owner',
           photoURL: user.photoURL || undefined,
         });
-        localStorage.removeItem(STORAGE_KEYS.session);
       }
       setAuthReady(true);
     });
     return unsubscribe;
-  }, []);
+  }, [isStandaloneQr]);
 
   // Load owner profile from Firestore when signed in via Firebase
   useEffect(() => {
-    if (!authReady || session?.mode !== 'firebase') return;
+    if (!authReady || session?.mode !== 'firebase' || isStandaloneQr) return;
     let active = true;
     setProfileLoading(true);
     const loadProfile = async () => {
@@ -284,11 +359,23 @@ function CafeAppContent() {
           const parsed = parseProfileSnapshot(snap.data() as Record<string, unknown>);
           setCafeProfile(parsed);
           setPublicBranding(toPublicBranding(parsed));
+          // Ensure public branding doc exists at /cafes/{uid} for QR scans
+          try {
+            await setDoc(doc(db, 'cafes', session.uid), buildPublicBrandingDoc(parsed), {
+              merge: true,
+            });
+          } catch {
+            // Non-blocking
+          }
         } else {
           setCafeProfile(null);
+          setPublicBranding(DEFAULT_BRANDING);
         }
       } catch {
-        if (active) setCafeProfile(null);
+        if (active) {
+          setCafeProfile(null);
+          setPublicBranding(DEFAULT_BRANDING);
+        }
       } finally {
         if (active) setProfileLoading(false);
       }
@@ -297,62 +384,66 @@ function CafeAppContent() {
     return () => {
       active = false;
     };
-  }, [authReady, session?.mode, session?.uid]);
+  }, [authReady, session?.mode, session?.uid, isStandaloneQr]);
 
-  // Persist local workspace state cleanly
+  // Persist local workspace state strictly under this owner's scoped storage keys
   useEffect(() => {
-    if (session?.mode !== 'firebase' && !isStandaloneQr) {
-      writeStorage(STORAGE_KEYS.menu, menuItems);
+    if (session?.mode === 'local' && !isStandaloneQr) {
+      writeStorage(getScopedStorageKey(session.uid, 'menu'), menuItems);
     }
-  }, [menuItems, session?.mode, isStandaloneQr]);
+  }, [menuItems, session?.mode, session?.uid, isStandaloneQr]);
 
   useEffect(() => {
-    if (session?.mode !== 'firebase' && !isStandaloneQr) {
-      writeStorage(STORAGE_KEYS.tables, tables);
+    if (session?.mode === 'local' && !isStandaloneQr) {
+      writeStorage(getScopedStorageKey(session.uid, 'tables'), tables);
     }
-  }, [tables, session?.mode, isStandaloneQr]);
+  }, [tables, session?.mode, session?.uid, isStandaloneQr]);
 
   useEffect(() => {
-    if (session?.mode !== 'firebase' && !isStandaloneQr) {
-      writeStorage(STORAGE_KEYS.inventory, inventory);
+    if (session?.mode === 'local' && !isStandaloneQr) {
+      writeStorage(getScopedStorageKey(session.uid, 'inventory'), inventory);
     }
-  }, [inventory, session?.mode, isStandaloneQr]);
+  }, [inventory, session?.mode, session?.uid, isStandaloneQr]);
 
   useEffect(() => {
-    if (session?.mode !== 'firebase' && !isStandaloneQr) {
-      writeStorage(STORAGE_KEYS.orders, orders);
+    if (session?.mode === 'local' && !isStandaloneQr) {
+      writeStorage(getScopedStorageKey(session.uid, 'orders'), orders);
     }
-  }, [orders, session?.mode, isStandaloneQr]);
+  }, [orders, session?.mode, session?.uid, isStandaloneQr]);
 
   useEffect(() => {
-    if (session?.mode !== 'firebase' && !isStandaloneQr) {
-      writeStorage(STORAGE_KEYS.staff, staff);
+    if (session?.mode === 'local' && !isStandaloneQr) {
+      writeStorage(getScopedStorageKey(session.uid, 'staff'), staff);
     }
-  }, [staff, session?.mode, isStandaloneQr]);
+  }, [staff, session?.mode, session?.uid, isStandaloneQr]);
 
   useEffect(() => {
-    if (session?.mode !== 'firebase' && !isStandaloneQr) {
-      writeStorage(STORAGE_KEYS.waiterCalls, waiterCalls);
+    if (session?.mode === 'local' && !isStandaloneQr) {
+      writeStorage(getScopedStorageKey(session.uid, 'waiterCalls'), waiterCalls);
     }
-  }, [waiterCalls, session?.mode, isStandaloneQr]);
+  }, [waiterCalls, session?.mode, session?.uid, isStandaloneQr]);
 
-  // Cross-tab live sync in local mode (so a QR menu tab triggers waiter alerts live in the dashboard tab)
+  // Cross-tab live sync in local mode (scoped strictly to the active local owner ID)
   useEffect(() => {
-    if (session?.mode === 'firebase') return;
+    if (session?.mode !== 'local') return;
+    const ownerId = session.uid;
+    const waiterKey = getScopedStorageKey(ownerId, 'waiterCalls');
+    const ordersKey = getScopedStorageKey(ownerId, 'orders');
+    const invKey = getScopedStorageKey(ownerId, 'inventory');
     const handleStorage = (event: StorageEvent) => {
-      if (event.key === STORAGE_KEYS.waiterCalls && event.newValue) {
+      if (event.key === waiterKey && event.newValue) {
         try {
           setWaiterCalls(JSON.parse(event.newValue) as WaiterCall[]);
         } catch {
           // ignore malformed payload
         }
-      } else if (event.key === STORAGE_KEYS.orders && event.newValue) {
+      } else if (event.key === ordersKey && event.newValue) {
         try {
           setOrders(JSON.parse(event.newValue) as Order[]);
         } catch {
           // ignore malformed payload
         }
-      } else if (event.key === STORAGE_KEYS.inventory && event.newValue) {
+      } else if (event.key === invKey && event.newValue) {
         try {
           setInventory(JSON.parse(event.newValue) as InventoryItem[]);
         } catch {
@@ -362,21 +453,47 @@ function CafeAppContent() {
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, [session?.mode]);
+  }, [session?.mode, session?.uid]);
 
   useEffect(() => {
-    if (session?.mode !== 'firebase' && cafeProfile) {
-      writeStorage(STORAGE_KEYS.profile, cafeProfile);
+    if (session?.mode === 'local' && cafeProfile) {
+      writeStorage(getScopedStorageKey(session.uid, 'profile'), cafeProfile);
       setPublicBranding(toPublicBranding(cafeProfile));
     }
-  }, [cafeProfile, session?.mode]);
+  }, [cafeProfile, session?.mode, session?.uid]);
 
-  // Live Firestore subscriptions when signed into Firebase mode
+  // Live multi-tenant Firestore subscriptions strictly scoped to /cafes/{session.uid}/...
   useEffect(() => {
-    if (!authReady || session?.mode !== 'firebase' || !cafeProfile) return;
+    if (!authReady || session?.mode !== 'firebase' || !cafeProfile || isStandaloneQr) return;
+    const ownerId = session.uid;
+    const cafeRef = (col: string) => collection(db, 'cafes', ownerId, col);
+
+    // One-time safe migration for original admin account only (never runs for other users)
+    if (session.email.toLowerCase() === ORIGINAL_ADMIN_EMAIL) {
+      const migrateLegacy = async () => {
+        try {
+          const existingScopedMenu = await getDocs(query(cafeRef('menuItems'), limit(1)));
+          if (!existingScopedMenu.empty) return;
+          const legacyNames = ['menuItems', 'tables', 'inventory', 'orders', 'staff', 'waiterCalls'];
+          for (const colName of legacyNames) {
+            const legacySnap = await getDocs(query(collection(db, colName), limit(100)));
+            for (const d of legacySnap.docs) {
+              const targetRef = doc(db, 'cafes', ownerId, colName, d.id);
+              const existingDoc = await getDoc(targetRef);
+              if (!existingDoc.exists()) {
+                await setDoc(targetRef, d.data());
+              }
+            }
+          }
+        } catch {
+          // Ignore if legacy root collections are empty or unavailable
+        }
+      };
+      void migrateLegacy();
+    }
 
     const unsubMenu = onSnapshot(
-      query(collection(db, 'menuItems'), limit(100)),
+      query(cafeRef('menuItems'), limit(100)),
       (snapshot) => {
         const docs = snapshot.docs.map((d) => {
           const data = d.data();
@@ -402,11 +519,11 @@ function CafeAppContent() {
         });
         setMenuItems(docs);
       },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'menuItems')
+      (error) => handleFirestoreError(error, OperationType.LIST, `cafes/${ownerId}/menuItems`)
     );
 
     const unsubTables = onSnapshot(
-      query(collection(db, 'tables'), limit(100)),
+      query(cafeRef('tables'), limit(100)),
       (snapshot) => {
         const docs = snapshot.docs.map((d) => {
           const data = d.data();
@@ -423,11 +540,11 @@ function CafeAppContent() {
         });
         setTables(docs.sort((a, b) => a.code.localeCompare(b.code)));
       },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'tables')
+      (error) => handleFirestoreError(error, OperationType.LIST, `cafes/${ownerId}/tables`)
     );
 
     const unsubOrders = onSnapshot(
-      query(collection(db, 'orders'), limit(100)),
+      query(cafeRef('orders'), limit(100)),
       (snapshot) => {
         const docs = snapshot.docs.map((d) => {
           const data = d.data();
@@ -446,23 +563,21 @@ function CafeAppContent() {
             total: Number(data.total ?? 0),
             notes: data.notes ? String(data.notes) : undefined,
             createdBy: data.createdBy ? String(data.createdBy) : undefined,
+            inventoryDeducted: Boolean(data.inventoryDeducted),
             createdAt: timestampToIso(data.createdAt),
             updatedAt: timestampToIso(data.updatedAt),
           } as Order;
         });
         setOrders(docs);
       },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'orders')
+      (error) => handleFirestoreError(error, OperationType.LIST, `cafes/${ownerId}/orders`)
     );
 
-    const loadSecondary = async () => {
-      try {
-        const [invSnap, staffSnap] = await Promise.all([
-          getDocs(query(collection(db, 'inventory'), limit(100))),
-          getDocs(query(collection(db, 'staff'), limit(100))),
-        ]);
+    const unsubInventory = onSnapshot(
+      query(cafeRef('inventory'), limit(100)),
+      (snapshot) => {
         setInventory(
-          invSnap.docs.map((d) => {
+          snapshot.docs.map((d) => {
             const data = d.data();
             return {
               id: d.id,
@@ -480,8 +595,15 @@ function CafeAppContent() {
             } as InventoryItem;
           })
         );
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, `cafes/${ownerId}/inventory`)
+    );
+
+    const unsubStaff = onSnapshot(
+      query(cafeRef('staff'), limit(100)),
+      (snapshot) => {
         setStaff(
-          staffSnap.docs.map((d) => {
+          snapshot.docs.map((d) => {
             const data = d.data();
             return {
               id: d.id,
@@ -498,15 +620,12 @@ function CafeAppContent() {
             } as StaffMember;
           })
         );
-      } catch {
-        // Non-admin accounts may not have list permission on /staff or /inventory
-      }
-    };
-
-    void loadSecondary();
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, `cafes/${ownerId}/staff`)
+    );
 
     const unsubWaiterCalls = onSnapshot(
-      query(collection(db, 'waiterCalls'), limit(50)),
+      query(cafeRef('waiterCalls'), limit(50)),
       (snapshot) => {
         const docs = snapshot.docs.map((d) => {
           const data = d.data();
@@ -522,29 +641,30 @@ function CafeAppContent() {
         });
         setWaiterCalls(docs);
       },
-      () => {
-        // Non-staff accounts ignore waiterCalls list errors silently
-      }
+      (error) => handleFirestoreError(error, OperationType.LIST, `cafes/${ownerId}/waiterCalls`)
     );
 
     return () => {
       unsubMenu();
       unsubTables();
       unsubOrders();
+      unsubInventory();
+      unsubStaff();
       unsubWaiterCalls();
     };
-  }, [authReady, session?.mode, cafeProfile]);
+  }, [authReady, session?.mode, session?.uid, session?.email, cafeProfile, isStandaloneQr]);
 
-  // Public standalone QR menu read (non-PII branding + menu + tables)
+  // Public standalone QR menu read strictly scoped to ?cafe={ownerId}
   useEffect(() => {
-    if (!isStandaloneQr || session?.mode === 'local') return;
+    if (!isCloudQr) return;
+    const targetCafeId = initialParams.cafeParam;
     let active = true;
     const loadPublic = async () => {
       try {
         const [brandSnap, menuSnap, tableSnap] = await Promise.all([
-          getDoc(doc(db, 'publicBranding', 'default')),
-          getDocs(query(collection(db, 'menuItems'), limit(100))),
-          getDocs(query(collection(db, 'tables'), limit(100))),
+          getDoc(doc(db, 'cafes', targetCafeId)),
+          getDocs(query(collection(db, 'cafes', targetCafeId, 'menuItems'), limit(100))),
+          getDocs(query(collection(db, 'cafes', targetCafeId, 'tables'), limit(100))),
         ]);
         if (!active) return;
         if (brandSnap.exists()) {
@@ -561,53 +681,49 @@ function CafeAppContent() {
             gstRate: typeof b.gstRate === 'number' ? b.gstRate : 5,
           });
         }
-        if (!menuSnap.empty) {
-          setMenuItems(
-            menuSnap.docs.map((d) => {
-              const data = d.data();
-              return {
-                id: d.id,
-                name: String(data.name ?? ''),
-                category: data.category,
-                price: Number(data.price ?? 0),
-                description: String(data.description ?? ''),
-                imageUrl: data.imageUrl ? String(data.imageUrl) : undefined,
-                available: Boolean(data.available),
-                isVeg: data.isVeg !== false,
-                prepTimeMins: Number(data.prepTimeMins ?? 0),
-                dietaryNotes: data.dietaryNotes ? String(data.dietaryNotes) : undefined,
-                createdAt: timestampToIso(data.createdAt),
-                updatedAt: timestampToIso(data.updatedAt),
-              } as MenuItem;
-            })
-          );
-        }
-        if (!tableSnap.empty) {
-          setTables(
-            tableSnap.docs.map((d) => {
-              const data = d.data();
-              return {
-                id: d.id,
-                code: String(data.code ?? ''),
-                name: String(data.name ?? ''),
-                zone: data.zone,
-                capacity: Number(data.capacity ?? 2),
-                status: data.status,
-                createdAt: timestampToIso(data.createdAt),
-                updatedAt: timestampToIso(data.updatedAt),
-              } as CafeTable;
-            })
-          );
-        }
+        setMenuItems(
+          menuSnap.docs.map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              name: String(data.name ?? ''),
+              category: data.category,
+              price: Number(data.price ?? 0),
+              description: String(data.description ?? ''),
+              imageUrl: data.imageUrl ? String(data.imageUrl) : undefined,
+              available: Boolean(data.available),
+              isVeg: data.isVeg !== false,
+              prepTimeMins: Number(data.prepTimeMins ?? 0),
+              dietaryNotes: data.dietaryNotes ? String(data.dietaryNotes) : undefined,
+              createdAt: timestampToIso(data.createdAt),
+              updatedAt: timestampToIso(data.updatedAt),
+            } as MenuItem;
+          })
+        );
+        setTables(
+          tableSnap.docs.map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              code: String(data.code ?? ''),
+              name: String(data.name ?? ''),
+              zone: data.zone,
+              capacity: Number(data.capacity ?? 2),
+              status: data.status,
+              createdAt: timestampToIso(data.createdAt),
+              updatedAt: timestampToIso(data.updatedAt),
+            } as CafeTable;
+          })
+        );
       } catch {
-        // Fallback to localStorage snapshot on the same device if available
+        if (active) setPublicBranding(DEFAULT_BRANDING);
       }
     };
     void loadPublic();
     return () => {
       active = false;
     };
-  }, [isStandaloneQr, session?.mode]);
+  }, [isCloudQr, initialParams.cafeParam]);
 
   // Auth & Profile Handlers
   const handleGoogleSignIn = async () => {
@@ -627,6 +743,8 @@ function CafeAppContent() {
   };
 
   const handleRegisterLocal = (profileData: Omit<CafeProfile, 'createdAt' | 'updatedAt'>) => {
+    clearLegacyGlobalStorage();
+    const ownerId = makeLocalOwnerId(profileData.email);
     const nowIso = new Date().toISOString();
     const profile: CafeProfile = {
       ...profileData,
@@ -635,7 +753,7 @@ function CafeAppContent() {
     };
     const localSession: ActiveSession = {
       mode: 'local',
-      uid: 'local-owner',
+      uid: ownerId,
       displayName: profile.ownerName,
       email: profile.email,
       role: 'Owner',
@@ -643,13 +761,15 @@ function CafeAppContent() {
     setCafeProfile(profile);
     setPublicBranding(toPublicBranding(profile));
     setSession(localSession);
-    writeStorage(STORAGE_KEYS.profile, profile);
-    writeStorage(STORAGE_KEYS.session, localSession);
-    setMenuItems(readStorage<MenuItem[]>(STORAGE_KEYS.menu, []));
-    setTables(readStorage<CafeTable[]>(STORAGE_KEYS.tables, []));
-    setInventory(readStorage<InventoryItem[]>(STORAGE_KEYS.inventory, []));
-    setOrders(readStorage<Order[]>(STORAGE_KEYS.orders, []));
-    setStaff(readStorage<StaffMember[]>(STORAGE_KEYS.staff, []));
+    writeStorage(getScopedStorageKey(ownerId, 'profile'), profile);
+    writeStorage(LEGACY_SESSION_KEY, localSession);
+    setMenuItems(readStorage<MenuItem[]>(getScopedStorageKey(ownerId, 'menu'), []));
+    setTables(readStorage<CafeTable[]>(getScopedStorageKey(ownerId, 'tables'), []));
+    setInventory(readStorage<InventoryItem[]>(getScopedStorageKey(ownerId, 'inventory'), []));
+    setOrders(readStorage<Order[]>(getScopedStorageKey(ownerId, 'orders'), []));
+    setStaff(readStorage<StaffMember[]>(getScopedStorageKey(ownerId, 'staff'), []));
+    setWaiterCalls(readStorage<WaiterCall[]>(getScopedStorageKey(ownerId, 'waiterCalls'), []));
+    deductedOrderIdsRef.current.clear();
     showToast(`Welcome to ${profile.cafeName}.`);
   };
 
@@ -665,12 +785,8 @@ function CafeAppContent() {
         } else {
           await setDoc(ref, { ...payload, createdAt: serverTimestamp() });
         }
-        // Best-effort sync of non-PII public branding (admin only per rules)
-        try {
-          await setDoc(doc(db, 'publicBranding', 'default'), buildPublicBrandingDoc(data));
-        } catch {
-          // Non-admin owners keep their profile private without failing save
-        }
+        // Sync this owner's non-PII public branding to /cafes/{uid} for QR menu scans
+        await setDoc(doc(db, 'cafes', session.uid), buildPublicBrandingDoc(data));
         const saved: CafeProfile = {
           ...data,
           createdAt: cafeProfile?.createdAt || nowIso,
@@ -681,7 +797,7 @@ function CafeAppContent() {
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `cafeProfiles/${session.uid}`);
       }
-    } else {
+    } else if (session?.mode === 'local') {
       const saved: CafeProfile = {
         ...data,
         createdAt: cafeProfile?.createdAt || nowIso,
@@ -689,7 +805,7 @@ function CafeAppContent() {
       };
       setCafeProfile(saved);
       setPublicBranding(toPublicBranding(saved));
-      writeStorage(STORAGE_KEYS.profile, saved);
+      writeStorage(getScopedStorageKey(session.uid, 'profile'), saved);
     }
     showToast('Cafe profile saved.');
   };
@@ -698,10 +814,24 @@ function CafeAppContent() {
     if (session?.mode === 'firebase') {
       await signOut(auth);
     }
-    localStorage.removeItem(STORAGE_KEYS.session);
+    localStorage.removeItem(LEGACY_SESSION_KEY);
+    clearLegacyGlobalStorage();
     setSession(null);
+    setCafeProfile(null);
+    setPublicBranding(DEFAULT_BRANDING);
+    setMenuItems([]);
+    setTables([]);
+    setInventory([]);
+    setOrders([]);
+    setStaff([]);
+    setWaiterCalls([]);
+    deductedOrderIdsRef.current.clear();
     setActiveView('dashboard');
   };
+
+  const cafeDoc = (ownerId: string, col: string, docId: string) =>
+    doc(db, 'cafes', ownerId, col, docId);
+  const activeLocalId = session?.mode === 'local' ? session.uid : localQrOwnerId;
 
   // Menu CRUD
   const handleSaveMenuItem = async (
@@ -743,7 +873,7 @@ function CafeAppContent() {
     if (session?.mode === 'firebase') {
       if (createdStockItem) {
         try {
-          await setDoc(doc(db, 'inventory', createdStockItem.id), {
+          await setDoc(cafeDoc(session.uid, 'inventory', createdStockItem.id), {
             sku: createdStockItem.sku,
             name: createdStockItem.name,
             category: createdStockItem.category,
@@ -758,7 +888,11 @@ function CafeAppContent() {
           });
           setInventory((prev) => [createdStockItem!, ...prev]);
         } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, `inventory/${createdStockItem.id}`);
+          handleFirestoreError(
+            err,
+            OperationType.CREATE,
+            `cafes/${session.uid}/inventory/${createdStockItem.id}`
+          );
         }
       }
 
@@ -780,22 +914,27 @@ function CafeAppContent() {
           payload.inventoryUsagePerOrder = resolvedData.inventoryUsagePerOrder;
         }
         if (existingId) {
-          await updateDoc(doc(db, 'menuItems', id), payload);
+          await updateDoc(cafeDoc(session.uid, 'menuItems', id), payload);
         } else {
-          await setDoc(doc(db, 'menuItems', id), { ...payload, createdAt: serverTimestamp() });
+          await setDoc(cafeDoc(session.uid, 'menuItems', id), {
+            ...payload,
+            createdAt: serverTimestamp(),
+          });
         }
       } catch (err) {
         handleFirestoreError(
           err,
           existingId ? OperationType.UPDATE : OperationType.CREATE,
-          `menuItems/${id}`
+          `cafes/${session.uid}/menuItems/${id}`
         );
       }
     } else {
       if (createdStockItem) {
         const nextInventory = [createdStockItem, ...inventory];
         setInventory(nextInventory);
-        writeStorage(STORAGE_KEYS.inventory, nextInventory);
+        if (activeLocalId) {
+          writeStorage(getScopedStorageKey(activeLocalId, 'inventory'), nextInventory);
+        }
       }
       setMenuItems((prev) =>
         existingId
@@ -821,12 +960,16 @@ function CafeAppContent() {
     const nextAvailable = !item.available;
     if (session?.mode === 'firebase') {
       try {
-        await updateDoc(doc(db, 'menuItems', item.id), {
+        await updateDoc(cafeDoc(session.uid, 'menuItems', item.id), {
           available: nextAvailable,
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `menuItems/${item.id}`);
+        handleFirestoreError(
+          err,
+          OperationType.UPDATE,
+          `cafes/${session.uid}/menuItems/${item.id}`
+        );
       }
     } else {
       const nowIso = new Date().toISOString();
@@ -844,9 +987,13 @@ function CafeAppContent() {
   const handleDeleteMenuItem = async (itemId: string) => {
     if (session?.mode === 'firebase') {
       try {
-        await deleteDoc(doc(db, 'menuItems', itemId));
+        await deleteDoc(cafeDoc(session.uid, 'menuItems', itemId));
       } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `menuItems/${itemId}`);
+        handleFirestoreError(
+          err,
+          OperationType.DELETE,
+          `cafes/${session.uid}/menuItems/${itemId}`
+        );
       }
     } else {
       setMenuItems((prev) => prev.filter((item) => item.id !== itemId));
@@ -864,9 +1011,12 @@ function CafeAppContent() {
     if (session?.mode === 'firebase') {
       try {
         if (existingId) {
-          await updateDoc(doc(db, 'tables', id), { ...data, updatedAt: serverTimestamp() });
+          await updateDoc(cafeDoc(session.uid, 'tables', id), {
+            ...data,
+            updatedAt: serverTimestamp(),
+          });
         } else {
-          await setDoc(doc(db, 'tables', id), {
+          await setDoc(cafeDoc(session.uid, 'tables', id), {
             ...data,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -876,7 +1026,7 @@ function CafeAppContent() {
         handleFirestoreError(
           err,
           existingId ? OperationType.UPDATE : OperationType.CREATE,
-          `tables/${id}`
+          `cafes/${session.uid}/tables/${id}`
         );
       }
     } else {
@@ -892,12 +1042,16 @@ function CafeAppContent() {
   const handleUpdateTableStatus = async (table: CafeTable, status: TableStatus) => {
     if (session?.mode === 'firebase') {
       try {
-        await updateDoc(doc(db, 'tables', table.id), {
+        await updateDoc(cafeDoc(session.uid, 'tables', table.id), {
           status,
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `tables/${table.id}`);
+        handleFirestoreError(
+          err,
+          OperationType.UPDATE,
+          `cafes/${session.uid}/tables/${table.id}`
+        );
       }
     } else {
       const nowIso = new Date().toISOString();
@@ -912,7 +1066,7 @@ function CafeAppContent() {
     if (!target) return;
     if (session?.mode === 'firebase') {
       try {
-        await updateDoc(doc(db, 'tables', target.id), {
+        await updateDoc(cafeDoc(session.uid, 'tables', target.id), {
           status,
           updatedAt: serverTimestamp(),
         });
@@ -925,16 +1079,22 @@ function CafeAppContent() {
         t.id === target.id ? { ...t, status, updatedAt: nowIso } : t
       );
       setTables(updated);
-      writeStorage(STORAGE_KEYS.tables, updated);
+      if (activeLocalId) {
+        writeStorage(getScopedStorageKey(activeLocalId, 'tables'), updated);
+      }
     }
   };
 
   const handleDeleteTable = async (tableId: string) => {
     if (session?.mode === 'firebase') {
       try {
-        await deleteDoc(doc(db, 'tables', tableId));
+        await deleteDoc(cafeDoc(session.uid, 'tables', tableId));
       } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `tables/${tableId}`);
+        handleFirestoreError(
+          err,
+          OperationType.DELETE,
+          `cafes/${session.uid}/tables/${tableId}`
+        );
       }
     } else {
       setTables((prev) => prev.filter((t) => t.id !== tableId));
@@ -946,12 +1106,14 @@ function CafeAppContent() {
     orderItems: OrderItem[],
     useFreshLocalStorage = false
   ): Promise<StockDeductionSummary[]> => {
-    const sourceInventory = useFreshLocalStorage
-      ? readStorage<InventoryItem[]>(STORAGE_KEYS.inventory, inventory)
-      : inventory;
-    const sourceMenu = useFreshLocalStorage
-      ? readStorage<MenuItem[]>(STORAGE_KEYS.menu, menuItems)
-      : menuItems;
+    const sourceInventory =
+      useFreshLocalStorage && activeLocalId
+        ? readStorage<InventoryItem[]>(getScopedStorageKey(activeLocalId, 'inventory'), inventory)
+        : inventory;
+    const sourceMenu =
+      useFreshLocalStorage && activeLocalId
+        ? readStorage<MenuItem[]>(getScopedStorageKey(activeLocalId, 'menu'), menuItems)
+        : menuItems;
 
     const { updatedInventory, deductions } = computeOrderStockDeductions(
       sourceInventory,
@@ -963,19 +1125,25 @@ function CafeAppContent() {
     if (session?.mode === 'firebase') {
       for (const d of deductions) {
         try {
-          await updateDoc(doc(db, 'inventory', d.inventoryItemId), {
+          await updateDoc(cafeDoc(session.uid, 'inventory', d.inventoryItemId), {
             currentStock: d.newStock,
             updatedBy: session.uid,
             updatedAt: serverTimestamp(),
           });
         } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, `inventory/${d.inventoryItemId}`);
+          handleFirestoreError(
+            err,
+            OperationType.UPDATE,
+            `cafes/${session.uid}/inventory/${d.inventoryItemId}`
+          );
         }
       }
       setInventory(updatedInventory);
     } else {
       setInventory(updatedInventory);
-      writeStorage(STORAGE_KEYS.inventory, updatedInventory);
+      if (activeLocalId) {
+        writeStorage(getScopedStorageKey(activeLocalId, 'inventory'), updatedInventory);
+      }
     }
 
     return deductions;
@@ -1007,11 +1175,40 @@ function CafeAppContent() {
     const nowIso = new Date().toISOString();
     let deductions: StockDeductionSummary[] = [];
 
-    if (session?.mode === 'firebase' || (source === 'qr_menu' && !session)) {
+    if (session?.mode === 'firebase') {
       const docPayload: Record<string, unknown> = {
         orderNumber,
         tableCode: payload.tableCode,
-        source: session?.mode === 'firebase' ? source : 'qr_menu',
+        source,
+        status: 'pending',
+        paymentStatus: 'unpaid',
+        items: payload.items,
+        subtotal: totals.subtotal,
+        tax: totals.tax,
+        total: totals.total,
+        inventoryDeducted: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (payload.customerName) docPayload.customerName = payload.customerName;
+      if (payload.notes) docPayload.notes = payload.notes;
+      if (source === 'pos') {
+        docPayload.createdBy = session.uid;
+      }
+      try {
+        await setDoc(cafeDoc(session.uid, 'orders', id), docPayload);
+        await setTableStatusByCode(payload.tableCode, 'occupied');
+        deductions = await applyOrderStockDeductions(payload.items);
+        deductedOrderIdsRef.current.add(id);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `cafes/${session.uid}/orders/${id}`);
+      }
+    } else if (isCloudQr) {
+      const targetCafeId = initialParams.cafeParam;
+      const docPayload: Record<string, unknown> = {
+        orderNumber,
+        tableCode: payload.tableCode,
+        source: 'qr_menu',
         status: 'pending',
         paymentStatus: 'unpaid',
         items: payload.items,
@@ -1023,51 +1220,19 @@ function CafeAppContent() {
       };
       if (payload.customerName) docPayload.customerName = payload.customerName;
       if (payload.notes) docPayload.notes = payload.notes;
-      if (source === 'pos' && session?.mode === 'firebase') {
-        docPayload.createdBy = session.uid;
-      }
-
-      if (session?.mode === 'firebase') {
-        try {
-          await setDoc(doc(db, 'orders', id), docPayload);
-          await setTableStatusByCode(payload.tableCode, 'occupied');
-          deductions = await applyOrderStockDeductions(payload.items);
-          deductedOrderIdsRef.current.add(id);
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, `orders/${id}`);
-        }
-      } else {
-        // Standalone public QR order
-        try {
-          await setDoc(doc(db, 'orders', id), docPayload);
-        } catch {
-          // Offline or unconfigured fallback — do not leak error to guest
-          const fallbackOrder: Order = {
-            id,
-            orderNumber,
-            tableCode: payload.tableCode,
-            customerName: payload.customerName || undefined,
-            source: 'qr_menu',
-            status: 'pending',
-            paymentStatus: 'unpaid',
-            items: payload.items,
-            subtotal: totals.subtotal,
-            tax: totals.tax,
-            total: totals.total,
-            notes: payload.notes || undefined,
-            inventoryDeducted: true,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          };
-          const freshOrders = readStorage<Order[]>(STORAGE_KEYS.orders, orders);
-          const next = [fallbackOrder, ...freshOrders];
-          setOrders(next);
-          writeStorage(STORAGE_KEYS.orders, next);
-          deductions = await applyOrderStockDeductions(payload.items, true);
-          deductedOrderIdsRef.current.add(id);
-        }
+      try {
+        await setDoc(cafeDoc(targetCafeId, 'orders', id), docPayload);
+      } catch {
+        throw new Error(
+          'Could not send your order to the restaurant right now. Please check your internet connection or ask a waiter.'
+        );
       }
     } else {
+      if (!activeLocalId) {
+        throw new Error(
+          'This QR code is not linked to a cafe. Please ask staff for an updated table QR code.'
+        );
+      }
       const newOrder: Order = {
         id,
         orderNumber,
@@ -1085,10 +1250,11 @@ function CafeAppContent() {
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      const baseOrders = isStandaloneQr ? readStorage<Order[]>(STORAGE_KEYS.orders, orders) : orders;
+      const ordersKey = getScopedStorageKey(activeLocalId, 'orders');
+      const baseOrders = isStandaloneQr ? readStorage<Order[]>(ordersKey, []) : orders;
       const nextOrders = [newOrder, ...baseOrders];
       setOrders(nextOrders);
-      writeStorage(STORAGE_KEYS.orders, nextOrders);
+      writeStorage(ordersKey, nextOrders);
       deductions = await applyOrderStockDeductions(payload.items, isStandaloneQr);
       deductedOrderIdsRef.current.add(id);
       await setTableStatusByCode(payload.tableCode, 'occupied');
@@ -1106,7 +1272,7 @@ function CafeAppContent() {
     const order = orders.find((o) => o.id === orderId);
     if (session?.mode === 'firebase') {
       try {
-        await updateDoc(doc(db, 'orders', orderId), {
+        await updateDoc(cafeDoc(session.uid, 'orders', orderId), {
           paymentStatus: 'paid',
           paymentMethod: method,
           status: 'completed',
@@ -1121,7 +1287,9 @@ function CafeAppContent() {
       return;
     }
 
-    if (order) {
+    if (isCloudQr) return;
+
+    if (order && activeLocalId) {
       const nowIso = new Date().toISOString();
       const nextOrders = orders.map((o) =>
         o.id === orderId
@@ -1135,7 +1303,7 @@ function CafeAppContent() {
           : o
       );
       setOrders(nextOrders);
-      writeStorage(STORAGE_KEYS.orders, nextOrders);
+      writeStorage(getScopedStorageKey(activeLocalId, 'orders'), nextOrders);
       await setTableStatusByCode(order.tableCode, 'available');
     }
   };
@@ -1145,6 +1313,13 @@ function CafeAppContent() {
     let deductions: StockDeductionSummary[] = [];
     if (session?.mode === 'firebase') {
       try {
+        const shouldDeduct = Boolean(
+          order &&
+            order.source === 'qr_menu' &&
+            !order.inventoryDeducted &&
+            (nextStatus === 'preparing' || nextStatus === 'completed') &&
+            !deductedOrderIdsRef.current.has(orderId)
+        );
         const updatePayload: Record<string, unknown> = {
           status: nextStatus,
           updatedAt: serverTimestamp(),
@@ -1152,15 +1327,12 @@ function CafeAppContent() {
         if (nextStatus === 'completed') {
           updatePayload.paymentStatus = 'paid';
         }
-        await updateDoc(doc(db, 'orders', orderId), updatePayload);
+        if (shouldDeduct) {
+          updatePayload.inventoryDeducted = true;
+        }
+        await updateDoc(cafeDoc(session.uid, 'orders', orderId), updatePayload);
         // Unauthenticated guest QR orders can't write /inventory, so deduct when staff starts/completes them
-        if (
-          order &&
-          order.source === 'qr_menu' &&
-          !order.inventoryDeducted &&
-          (nextStatus === 'preparing' || nextStatus === 'completed') &&
-          !deductedOrderIdsRef.current.has(orderId)
-        ) {
+        if (shouldDeduct && order) {
           deductions = await applyOrderStockDeductions(order.items);
           deductedOrderIdsRef.current.add(orderId);
         }
@@ -1168,7 +1340,7 @@ function CafeAppContent() {
           await setTableStatusByCode(order.tableCode, 'available');
         }
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
+        handleFirestoreError(err, OperationType.UPDATE, `cafes/${session.uid}/orders/${orderId}`);
       }
     } else {
       const nowIso = new Date().toISOString();
@@ -1210,9 +1382,12 @@ function CafeAppContent() {
           updatedAt: serverTimestamp(),
         };
         if (existingId) {
-          await updateDoc(doc(db, 'inventory', id), payload);
+          await updateDoc(cafeDoc(session.uid, 'inventory', id), payload);
         } else {
-          await setDoc(doc(db, 'inventory', id), { ...payload, createdAt: serverTimestamp() });
+          await setDoc(cafeDoc(session.uid, 'inventory', id), {
+            ...payload,
+            createdAt: serverTimestamp(),
+          });
         }
         setInventory((prev) =>
           existingId
@@ -1223,7 +1398,7 @@ function CafeAppContent() {
         handleFirestoreError(
           err,
           existingId ? OperationType.UPDATE : OperationType.CREATE,
-          `inventory/${id}`
+          `cafes/${session.uid}/inventory/${id}`
         );
       }
     } else {
@@ -1240,13 +1415,17 @@ function CafeAppContent() {
     const nowIso = new Date().toISOString();
     if (session?.mode === 'firebase') {
       try {
-        await updateDoc(doc(db, 'inventory', item.id), {
+        await updateDoc(cafeDoc(session.uid, 'inventory', item.id), {
           currentStock: newStock,
           updatedBy: session.uid,
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `inventory/${item.id}`);
+        handleFirestoreError(
+          err,
+          OperationType.UPDATE,
+          `cafes/${session.uid}/inventory/${item.id}`
+        );
       }
     }
     setInventory((prev) =>
@@ -1260,9 +1439,13 @@ function CafeAppContent() {
   const handleDeleteInventoryItem = async (itemId: string) => {
     if (session?.mode === 'firebase') {
       try {
-        await deleteDoc(doc(db, 'inventory', itemId));
+        await deleteDoc(cafeDoc(session.uid, 'inventory', itemId));
       } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `inventory/${itemId}`);
+        handleFirestoreError(
+          err,
+          OperationType.DELETE,
+          `cafes/${session.uid}/inventory/${itemId}`
+        );
       }
     }
     setInventory((prev) => prev.filter((item) => item.id !== itemId));
@@ -1290,15 +1473,18 @@ function CafeAppContent() {
         };
         if (data.phone) payload.phone = data.phone;
         if (existingId) {
-          await updateDoc(doc(db, 'staff', id), payload);
+          await updateDoc(cafeDoc(session.uid, 'staff', id), payload);
         } else {
-          await setDoc(doc(db, 'staff', id), { ...payload, createdAt: serverTimestamp() });
+          await setDoc(cafeDoc(session.uid, 'staff', id), {
+            ...payload,
+            createdAt: serverTimestamp(),
+          });
         }
       } catch (err) {
         handleFirestoreError(
           err,
           existingId ? OperationType.UPDATE : OperationType.CREATE,
-          `staff/${id}`
+          `cafes/${session.uid}/staff/${id}`
         );
       }
     }
@@ -1315,9 +1501,9 @@ function CafeAppContent() {
   const handleDeleteStaffMember = async (staffId: string) => {
     if (session?.mode === 'firebase') {
       try {
-        await deleteDoc(doc(db, 'staff', staffId));
+        await deleteDoc(cafeDoc(session.uid, 'staff', staffId));
       } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `staff/${staffId}`);
+        handleFirestoreError(err, OperationType.DELETE, `cafes/${session.uid}/staff/${staffId}`);
       }
     }
     setStaff((prev) => prev.filter((s) => s.id !== staffId));
@@ -1340,7 +1526,7 @@ function CafeAppContent() {
     const tableCode = payload.tableCode.trim().toUpperCase();
     const cleanNote = payload.note.trim();
 
-    if (session?.mode === 'firebase' || (isStandaloneQr && !session)) {
+    if (session?.mode === 'firebase') {
       const docPayload: Record<string, unknown> = {
         tableCode,
         reason: payload.reason,
@@ -1349,25 +1535,34 @@ function CafeAppContent() {
         updatedAt: serverTimestamp(),
       };
       if (cleanNote) docPayload.note = cleanNote;
-
       try {
-        await setDoc(doc(db, 'waiterCalls', id), docPayload);
+        await setDoc(cafeDoc(session.uid, 'waiterCalls', id), docPayload);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `cafes/${session.uid}/waiterCalls/${id}`);
+      }
+    } else if (isCloudQr) {
+      const targetCafeId = initialParams.cafeParam;
+      const docPayload: Record<string, unknown> = {
+        tableCode,
+        reason: payload.reason,
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (cleanNote) docPayload.note = cleanNote;
+      try {
+        await setDoc(cafeDoc(targetCafeId, 'waiterCalls', id), docPayload);
       } catch {
-        // Local fallback when offline or testing in local workspace
-        const fallbackCall: WaiterCall = {
-          id,
-          tableCode,
-          reason: payload.reason,
-          note: cleanNote || undefined,
-          status: 'pending',
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
-        const next = [fallbackCall, ...waiterCalls];
-        setWaiterCalls(next);
-        writeStorage(STORAGE_KEYS.waiterCalls, next);
+        throw new Error(
+          'Could not notify the waiter right now. Please check your internet connection or wave to staff.'
+        );
       }
     } else {
+      if (!activeLocalId) {
+        throw new Error(
+          'This QR code is not linked to a cafe. Please ask staff for an updated table QR code.'
+        );
+      }
       const newCall: WaiterCall = {
         id,
         tableCode,
@@ -1377,9 +1572,11 @@ function CafeAppContent() {
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      const next = [newCall, ...waiterCalls];
+      const waiterKey = getScopedStorageKey(activeLocalId, 'waiterCalls');
+      const baseCalls = isStandaloneQr ? readStorage<WaiterCall[]>(waiterKey, []) : waiterCalls;
+      const next = [newCall, ...baseCalls];
       setWaiterCalls(next);
-      writeStorage(STORAGE_KEYS.waiterCalls, next);
+      writeStorage(waiterKey, next);
     }
 
     if (!isStandaloneQr) {
@@ -1390,20 +1587,24 @@ function CafeAppContent() {
   const handleAttendWaiterCall = async (callId: string) => {
     if (session?.mode === 'firebase') {
       try {
-        await updateDoc(doc(db, 'waiterCalls', callId), {
+        await updateDoc(cafeDoc(session.uid, 'waiterCalls', callId), {
           status: 'attended',
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `waiterCalls/${callId}`);
+        handleFirestoreError(
+          err,
+          OperationType.UPDATE,
+          `cafes/${session.uid}/waiterCalls/${callId}`
+        );
       }
-    } else {
+    } else if (activeLocalId) {
       const nowIso = new Date().toISOString();
       const next = waiterCalls.map((c) =>
         c.id === callId ? { ...c, status: 'attended' as const, updatedAt: nowIso } : c
       );
       setWaiterCalls(next);
-      writeStorage(STORAGE_KEYS.waiterCalls, next);
+      writeStorage(getScopedStorageKey(activeLocalId, 'waiterCalls'), next);
     }
     showToast('Waiter request marked attended.');
   };
@@ -1612,6 +1813,8 @@ function CafeAppContent() {
         <TablesQrView
           branding={effectiveBranding}
           tables={tables}
+          cafeId={session.uid}
+          isCloudSynced={session.mode === 'firebase'}
           onSaveTable={handleSaveTable}
           onUpdateStatus={handleUpdateTableStatus}
           onDeleteTable={handleDeleteTable}

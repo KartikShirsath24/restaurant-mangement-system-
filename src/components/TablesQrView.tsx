@@ -18,6 +18,8 @@ import { Modal } from './Modal';
 interface TablesQrViewProps {
   branding: PublicBranding;
   tables: CafeTable[];
+  cafeId?: string;
+  isCloudSynced?: boolean;
   onSaveTable: (
     data: Omit<CafeTable, 'id' | 'createdAt' | 'updatedAt'>,
     existingId?: string
@@ -87,6 +89,8 @@ function QrSvgDisplay({ url, size = 180 }: { url: string; size?: number }) {
 export function TablesQrView({
   branding,
   tables,
+  cafeId,
+  isCloudSynced = false,
   onSaveTable,
   onUpdateStatus,
   onDeleteTable,
@@ -116,7 +120,7 @@ export function TablesQrView({
   );
 
   const handleCopyLink = async (tableCode: string) => {
-    const url = buildTableQrUrl(origin, tableCode);
+    const url = buildTableQrUrl(origin, tableCode, isCloudSynced ? cafeId : undefined);
     try {
       await navigator.clipboard.writeText(url);
       setCopiedCode(tableCode);
@@ -127,7 +131,7 @@ export function TablesQrView({
   };
 
   const handleDownloadPng = async (table: CafeTable) => {
-    const url = buildTableQrUrl(origin, table.code);
+    const url = buildTableQrUrl(origin, table.code, isCloudSynced ? cafeId : undefined);
     const canvas = document.createElement('canvas');
     const cardW = 720;
     const cardH = 960;
@@ -187,7 +191,7 @@ export function TablesQrView({
   };
 
   const handleDownloadSvg = async (table: CafeTable) => {
-    const url = buildTableQrUrl(origin, table.code);
+    const url = buildTableQrUrl(origin, table.code, isCloudSynced ? cafeId : undefined);
     const svg = await QRCode.toString(url, {
       type: 'svg',
       width: 512,
@@ -283,6 +287,12 @@ export function TablesQrView({
         )}
       </div>
 
+      {!isCloudSynced && (
+        <div className="rounded-xl border border-[#D97706]/35 bg-[#FFFBEB] px-4 py-3 text-xs text-[#92400E] no-print">
+          <strong>Local-only workspace:</strong> Orders placed from QR codes work on this device only. Sign in with <strong>Google Account</strong> to sync QR menus and receive live customer orders from any phone.
+        </div>
+      )}
+
       {filteredTables.length === 0 ? (
         <div className="bg-white border border-[#E6DDD0] rounded-xl p-12 text-center space-y-3 no-print">
           <QrCode className="w-9 h-9 text-[#B45309]/70 mx-auto stroke-[1.5]" aria-hidden="true" />
@@ -302,7 +312,7 @@ export function TablesQrView({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5 no-print">
           {filteredTables.map((table) => {
-            const qrUrl = buildTableQrUrl(origin, table.code);
+            const qrUrl = buildTableQrUrl(origin, table.code, isCloudSynced ? cafeId : undefined);
             return (
               <article
                 key={table.id}
@@ -410,7 +420,7 @@ export function TablesQrView({
               </p>
 
               <div className="my-6 flex justify-center">
-                <QrSvgDisplay url={buildTableQrUrl(origin, qrModalTable.code)} size={210} />
+                <QrSvgDisplay url={buildTableQrUrl(origin, qrModalTable.code, isCloudSynced ? cafeId : undefined)} size={210} />
               </div>
 
               <p className="font-mono text-2xl font-bold text-[#B45309]">{qrModalTable.code}</p>
@@ -495,7 +505,7 @@ export function TablesQrView({
                 <p className="text-sm font-bold text-[#1F1916]">{branding.cafeName}</p>
                 <p className="text-[11px] text-[#665B53]">Scan to order</p>
                 <div className="my-3 flex justify-center">
-                  <QrSvgDisplay url={buildTableQrUrl(origin, t.code)} size={120} />
+                  <QrSvgDisplay url={buildTableQrUrl(origin, t.code, isCloudSynced ? cafeId : undefined)} size={120} />
                 </div>
                 <p className="font-mono text-base font-bold text-[#B45309]">{t.code}</p>
                 <p className="text-xs text-[#665B53]">{t.name}</p>

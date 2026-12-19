@@ -234,6 +234,10 @@ test('other validators and helpers operate correctly for Indian cafe categories'
     'https://cafe.in/?view=menu&table=T-04'
   );
   assert.equal(
+    buildTableQrUrl('https://cafe.in/', 't-04', 'owner-abc-123'),
+    'https://cafe.in/?view=menu&table=T-04&cafe=owner-abc-123'
+  );
+  assert.equal(
     validateMenuItemInput({
       name: 'Filter Coffee',
       category: 'Chai & Coffee',
