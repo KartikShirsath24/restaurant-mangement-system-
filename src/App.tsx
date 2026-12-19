@@ -8,6 +8,7 @@ import {
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -544,7 +545,7 @@ function CafeAppContent() {
     );
 
     const unsubOrders = onSnapshot(
-      query(cafeRef('orders'), limit(100)),
+      query(cafeRef('orders'), orderBy('createdAt', 'desc'), limit(100)),
       (snapshot) => {
         const docs = snapshot.docs.map((d) => {
           const data = d.data();
@@ -625,7 +626,7 @@ function CafeAppContent() {
     );
 
     const unsubWaiterCalls = onSnapshot(
-      query(cafeRef('waiterCalls'), limit(50)),
+      query(cafeRef('waiterCalls'), orderBy('createdAt', 'desc'), limit(50)),
       (snapshot) => {
         const docs = snapshot.docs.map((d) => {
           const data = d.data();
